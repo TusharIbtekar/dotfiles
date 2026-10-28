@@ -61,7 +61,7 @@ command = "tushar.last-tab.toggle"
 description = "last tab"
 
 [ui]
-status_indicators = "dots"
+status_indicators = "symbols"
 accent = "#a98bd8"
 tab_bar_position = "bottom"
 tab_bar_right = [
