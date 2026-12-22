@@ -1,6 +1,6 @@
 -- zsh doesn't report its directory (OSC 7), so read the foreground process's cwd
-local function cwd_of(block_id)
-  local p = rex.block.call("com.superlogical.terminal", "process", { block_id = block_id })
+local function cwd_of(block_id, session_id)
+  local p = rex.block.call("com.superlogical.terminal", "process", { block_id = block_id, session_id = session_id })
   return p and p.foreground and p.foreground.cwd
 end
 
@@ -188,6 +188,61 @@ rex.action{
   end,
 }
 
+-- Lists panes whose program reports a status, the ones that need attention first.
+-- Rex's own pane.view_activity doesn't open from a key sequence.
+local function running_agents()
+  local order = { blocked = 1, error = 2, done = 3, working = 4 }
+  local terminal = "com.superlogical.terminal"
+  local agents = {}
+  for _, s in ipairs(must(rex.call("session.list")).sessions) do
+    -- an action starts out attached to its own session only
+    must(rex.call("session.attach", { session_id = s.session_id }))
+    for _, window in ipairs(must(rex.session.view{ session_id = s.session_id }).windows) do
+      for _, layer in ipairs(window.layers) do
+        for _, block in ipairs(layer.blocks) do
+          local target = { session_id = s.session_id, block_id = block.block_id }
+          local status = block.creator_name == terminal and rex.block.call(terminal, "program_status", target)
+          local record = status and status.records[1]
+          if record then
+            local title = rex.block.call(terminal, "title", target)
+            agents[#agents + 1] = {
+              rank = order[record.state] or 5, session_id = s.session_id, window_id = window.window_id,
+              item = {
+                id = block.block_id, title = title and title.title or record.app,
+                subtitle = s.label .. " · " .. (cwd_of(block.block_id, s.session_id) or ""),
+                detail = record.state, icon = "terminal",
+              },
+            }
+          end
+        end
+      end
+    end
+  end
+  table.sort(agents, function(a, b)
+    if a.rank ~= b.rank then return a.rank < b.rank end
+    return a.item.id < b.item.id
+  end)
+  return agents
+end
+
+rex.action{
+  name = "agents",
+  title = "Show Running Agents…",
+  run = function()
+    local items, by_id = {}, {}
+    for i, agent in ipairs(running_agents()) do
+      items[i] = agent.item
+      by_id[agent.item.id] = agent
+    end
+    if #items == 0 then error("no agents running", 0) end
+    local id = rex.ui.pick{ title = "Running agents", items = items }
+    if not id then return end
+    local agent = by_id[id]
+    must(rex.session.focus_block{ session_id = agent.session_id, block_id = id })
+    rex.client.queue("session.select", { session_id = agent.session_id, window_id = agent.window_id })
+  end,
+}
+
 rex.bind("cmd+k", "com.superlogical.terminal.clear")
 rex.bind("shift+cmd+k", "session.switch")
 
@@ -237,3 +292,4 @@ rex.bind("ctrl+space>b", "open_port")
 rex.bind("ctrl+space>s", "pane.new_floating")
 rex.bind("ctrl+space>shift+9", "session.previous")
 rex.bind("ctrl+space>shift+0", "session.next")
+rex.bind("ctrl+space>a", "agents")
